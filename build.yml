@@ -1,0 +1,41 @@
+name: Build Worship Rig
+on: [push, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Get the source
+        uses: actions/checkout@v5
+
+      - name: Configure
+        run: cmake -B build
+
+      - name: Build the app
+        run: cmake --build build --config Release --parallel
+
+      - name: Install Inno Setup (official download)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -Uri $url -OutFile $setup -MaximumRetryCount 5 -RetryIntervalSec 10
+          if ((Get-AuthenticodeSignature $setup).Status -ne 'Valid') { throw 'Inno Setup download failed its signature check' }
+          $dir = "$env:RUNNER_TEMP\InnoSetup"
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CURRENTUSER',"/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed with code $($p.ExitCode)" }
+          "ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
+
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          & $env:ISCC installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+
+      - name: Save the installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: WorshipRigSetup
+          path: installer/WorshipRigSetup.exe
+          if-no-files-found: error
